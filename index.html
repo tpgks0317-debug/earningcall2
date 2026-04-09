@@ -1,0 +1,293 @@
+import React, { useState } from 'react';
+import { 
+  TrendingUp, 
+  Languages, 
+  Lightbulb, 
+  Target, 
+  Loader2, 
+  AlertCircle,
+  FileText,
+  Play
+} from 'lucide-react';
+
+const App = () => {
+  const [inputText, setInputText] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+
+  // 데모를 위한 샘플 텍스트
+  const sampleText = `Q3 was a phenomenal quarter for us. Total revenue reached $18.12 billion, up 206% from a year ago and up 34% sequentially. Our Data Center business was the primary driver, reflecting the massive industry transition from general-purpose to accelerated computing and generative AI. We are seeing incredibly strong demand for our Hopper architecture products. Looking ahead, we expect revenue for the fourth quarter to be roughly $20 billion. We continue to invest heavily in R&D to maintain our leadership position and expand our software ecosystem. However, we are monitoring export controls in certain regions, which may present headwinds, though we believe our global demand will offset these localized impacts.`;
+
+  const handleSampleClick = () => {
+    setInputText(sampleText);
+    setError('');
+  };
+
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // API 호출 실패 시 재시도 로직 (안정성 강화)
+  const fetchWithRetry = async (url, options, retries = 5) => {
+    for (let i = 0; i < retries; i++) {
+      try {
+        const response = await fetch(url, options);
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`);
+        }
+        return await response.json();
+      } catch (e) {
+        if (i === retries - 1) throw e;
+        await delay(Math.pow(2, i) * 1000); // 1s, 2s, 4s, 8s, 16s 지연 후 재시도
+      }
+    }
+  };
+
+  const analyzeTranscript = async () => {
+    if (!inputText.trim()) {
+      setError('어닝콜 원문을 입력해주세요.');
+      return;
+    }
+
+    setLoading(true);
+    setError('');
+    setResult(null);
+
+    const apiKey = ""; // API Key provided by execution environment
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+    const systemPrompt = `당신은 월스트리트의 수석 주식 애널리스트이자 전문 번역가입니다. 
+사용자가 영어로 된 주식 어닝콜(Earnings Call) 원문이나 발췌본을 입력하면, 다음 4가지를 분석하여 반드시 순수한 JSON 형식으로만 응답해야 합니다. 마크다운 백틱이나 다른 설명 텍스트는 절대 포함하지 마세요.
+
+{
+  "fullTranslation": "입력된 원문의 모든 문장을 빠짐없이 정확하게 번역한 전체 한글 번역본 (신뢰성을 위해 직역과 자연스러운 의역을 병행)",
+  "summaryTranslation": "전체 내용 중 가장 중요한 핵심 내용만 간추린 요약본",
+  "investmentPoints": [
+    "투자 포인트 1 (긍정/부정적 요인 포함)",
+    "투자 포인트 2",
+    "투자 포인트 3"
+  ],
+  "investmentDirection": "어닝콜 내용을 바탕으로 한 향후 이 기업에 대한 투자 방향성과 구체적인 조언 (매수/매도/관망 의견 및 그 이유, 주목해야 할 리스크 등)"
+}`;
+
+    const payload = {
+      contents: [{ parts: [{ text: inputText }] }],
+      systemInstruction: { parts: [{ text: systemPrompt }] },
+      generationConfig: {
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: "OBJECT",
+          properties: {
+            fullTranslation: { type: "STRING" },
+            summaryTranslation: { type: "STRING" },
+            investmentPoints: { 
+              type: "ARRAY", 
+              items: { type: "STRING" } 
+            },
+            investmentDirection: { type: "STRING" }
+          },
+          required: ["fullTranslation", "summaryTranslation", "investmentPoints", "investmentDirection"]
+        }
+      }
+    };
+
+    try {
+      const responseData = await fetchWithRetry(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      const generatedText = responseData.candidates?.[0]?.content?.parts?.[0]?.text;
+      
+      if (!generatedText) {
+        throw new Error('응답을 생성하지 못했습니다.');
+      }
+
+      // JSON 파싱 에러 방지: AI 응답에 마크다운 블록(```json 등)이 섞여있을 경우 제거
+      const cleanText = generatedText.replace(/```json/gi, '').replace(/```/g, '').trim();
+      const parsedResult = JSON.parse(cleanText);
+      
+      setResult(parsedResult);
+      
+    } catch (err) {
+      console.error('분석 에러:', err);
+      setError('분석 중 오류가 발생했습니다. 원문이 너무 길거나 일시적인 네트워크 문제일 수 있습니다. 다시 시도해주세요.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 font-sans text-slate-800 p-4 md:p-8">
+      <div className="max-w-6xl mx-auto space-y-8">
+        
+        {/* Header */}
+        <header className="text-center space-y-4 pt-8 pb-4">
+          <div className="inline-flex items-center justify-center p-3 bg-blue-600 rounded-2xl mb-4 shadow-lg shadow-blue-200">
+            <TrendingUp className="w-8 h-8 text-white" />
+          </div>
+          <h1 className="text-3xl md:text-4xl font-extrabold tracking-tight text-slate-900">
+            AI 어닝콜 애널리스트
+          </h1>
+          <p className="text-slate-500 max-w-2xl mx-auto text-lg">
+            영문 어닝콜 원문을 입력하면 AI가 즉시 한글로 번역하고, <br className="hidden md:block" />
+            숨겨진 투자 포인트와 향후 방향성을 날카롭게 분석해 드립니다.
+          </p>
+        </header>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 lg:gap-10">
+          
+          {/* Left Column: Input Section */}
+          <div className="flex flex-col space-y-4">
+            <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden flex flex-col h-full">
+              <div className="p-4 border-b border-slate-100 bg-slate-50/50 flex justify-between items-center">
+                <div className="flex items-center space-x-2 text-slate-700 font-semibold">
+                  <FileText className="w-5 h-5 text-blue-500" />
+                  <span>어닝콜 원문 입력 (English)</span>
+                </div>
+                <button 
+                  onClick={handleSampleClick}
+                  className="text-sm text-blue-600 hover:text-blue-700 font-medium px-3 py-1 bg-blue-50 hover:bg-blue-100 rounded-full transition-colors"
+                >
+                  샘플 텍스트 불러오기
+                </button>
+              </div>
+              <div className="flex-grow p-4">
+                <textarea
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder="분석하고 싶은 어닝콜 스크립트, 실적 발표 기사 또는 경영진의 발언을 영어로 붙여넣으세요..."
+                  className="w-full h-80 lg:h-96 resize-none outline-none text-slate-700 leading-relaxed placeholder-slate-400"
+                />
+              </div>
+              <div className="p-4 bg-slate-50 border-t border-slate-100">
+                <button
+                  onClick={analyzeTranscript}
+                  disabled={loading || !inputText.trim()}
+                  className="w-full flex items-center justify-center space-x-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white py-3.5 rounded-xl font-bold text-lg transition-all shadow-sm active:scale-[0.98]"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="w-6 h-6 animate-spin" />
+                      <span>AI가 분석 중입니다...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-5 h-5 fill-current" />
+                      <span>분석 시작하기</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Error Message */}
+            {error && (
+              <div className="p-4 bg-red-50 text-red-700 rounded-xl flex items-start space-x-3 border border-red-100 animate-in fade-in slide-in-from-top-2">
+                <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
+                <p className="text-sm font-medium leading-relaxed">{error}</p>
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: Results Section */}
+          <div className="flex flex-col space-y-6">
+            {!result && !loading && (
+              <div className="h-full border-2 border-dashed border-slate-200 rounded-2xl flex flex-col items-center justify-center p-12 text-center text-slate-400 bg-slate-50/50">
+                <Target className="w-16 h-16 mb-4 text-slate-300" />
+                <h3 className="text-lg font-semibold text-slate-600 mb-2">분석 결과가 여기에 표시됩니다</h3>
+                <p className="text-sm">좌측에 텍스트를 입력하고 분석 버튼을 눌러보세요.</p>
+              </div>
+            )}
+
+            {loading && (
+              <div className="h-full rounded-2xl flex flex-col items-center justify-center p-12 text-center space-y-6">
+                <div className="relative">
+                  <div className="w-20 h-20 border-4 border-blue-100 rounded-full"></div>
+                  <div className="w-20 h-20 border-4 border-blue-600 rounded-full border-t-transparent animate-spin absolute top-0 left-0"></div>
+                </div>
+                <div className="space-y-2">
+                  <p className="text-lg font-bold text-slate-700">전문가 AI가 문맥을 파악하고 있습니다</p>
+                  <p className="text-sm text-slate-500">번역, 핵심 요약, 투자 전략 도출 중...</p>
+                </div>
+              </div>
+            )}
+
+            {result && !loading && (
+              <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                
+                {/* Summary Card */}
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden ring-1 ring-emerald-500/20">
+                  <div className="p-4 border-b border-slate-100 bg-emerald-50/80 flex items-center space-x-3">
+                    <div className="p-2 bg-emerald-100 rounded-lg">
+                      <FileText className="w-5 h-5 text-emerald-600" />
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-800">핵심 내용 요약</h2>
+                  </div>
+                  <div className="p-5 text-slate-800 font-medium leading-relaxed whitespace-pre-wrap text-[15px] bg-emerald-50/30">
+                    {result.summaryTranslation}
+                  </div>
+                </div>
+
+                {/* Full Translation Card */}
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                  <div className="p-4 border-b border-slate-100 bg-indigo-50/50 flex items-center space-x-3">
+                    <div className="p-2 bg-indigo-100 rounded-lg">
+                      <Languages className="w-5 h-5 text-indigo-600" />
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-800">원문 전체 번역</h2>
+                  </div>
+                  <div className="p-5 text-slate-700 leading-relaxed whitespace-pre-wrap text-[15px] max-h-96 overflow-y-auto">
+                    {result.fullTranslation}
+                  </div>
+                </div>
+
+                {/* Investment Points Card */}
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                  <div className="p-4 border-b border-slate-100 bg-amber-50/50 flex items-center space-x-3">
+                    <div className="p-2 bg-amber-100 rounded-lg">
+                      <Lightbulb className="w-5 h-5 text-amber-600" />
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-800">핵심 투자 포인트</h2>
+                  </div>
+                  <div className="p-5">
+                    <ul className="space-y-4">
+                      {result.investmentPoints?.map((point, index) => (
+                        <li key={index} className="flex items-start space-x-3">
+                          <span className="flex-shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-amber-100 text-amber-700 text-sm font-bold mt-0.5">
+                            {index + 1}
+                          </span>
+                          <span className="text-slate-700 text-[15px] leading-relaxed">
+                            {point}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+
+                {/* Investment Direction Card */}
+                <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden ring-2 ring-blue-500/20">
+                  <div className="p-4 border-b border-slate-100 bg-blue-50/80 flex items-center space-x-3">
+                    <div className="p-2 bg-blue-100 rounded-lg">
+                      <Target className="w-5 h-5 text-blue-600" />
+                    </div>
+                    <h2 className="text-lg font-bold text-slate-800">향후 투자 방향성 제언</h2>
+                  </div>
+                  <div className="p-5 bg-blue-50/30">
+                    <p className="text-slate-800 font-medium leading-relaxed whitespace-pre-wrap text-[15px]">
+                      {result.investmentDirection}
+                    </p>
+                  </div>
+                </div>
+
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default App;
